@@ -111,7 +111,7 @@
     streamWorked: false,  // 이번 접속에서 바로 듣기 주소가 한 번이라도 재생됐음
     seekOnMeta: 0,        // 길이를 안 뒤(loadedmetadata) 옮길 자리(초)
     wantPlay: false,      // 사람이 듣고 싶어 하는 중 (직접 멈추면 끔, 전화·iOS가 멈춘 건 그대로)
-    interrupted: null,    // 시스템(낚비 안내·전화 등)이 멈춘 재생 { id, at } — 사람이 멈춘 것과 구분. 사람이 멈추거나 곡을 바꾸면 지움
+    interrupted: null,    // 재생을 요청한 상태에서 브라우저가 보낸 pause { id, at }
     // 받아 두기 (폰에 받아 두고 인터넷 없이) — blobUrls(대체·통째 받기)와 섞지 않음: trimBlobs·setLibrary·refreshLibrary가 안 지움
     dlUrls: new Map(),    // trackId -> 받은 곡 blob: 주소 (IndexedDB 조각으로 만든 것)
     dlMeta: new Map(),    // trackId -> { id, name, size, mimeType, folderName, folderId, got, parts, done, at, tags }
@@ -2803,6 +2803,7 @@
       if (state.folder) store.set("last:" + state.folder.id, { id: t.id });
       saveQueue();
       updateMediaSession(t);
+      if (!state.wantPlay) return;   // 곡을 받는 동안 잠금 화면에서 일시정지함
       try { await el.audio.play(); }
       catch (e) {
         // 폰 브라우저: 받는 동안 '누름' 효력이 끝나 재생을 막음 → 오류가 아님. 곡은 걸어 둔 채 ▶ 한 번이면 바로 소리 남
@@ -2985,6 +2986,7 @@
       if (at) playCurrent(at); else playCurrent();
       return;
     }
+    state.wantPlay = true;
     el.audio.play().catch((e) => { el.npSub.textContent = "재생 실패: " + e.message; });
   }
   // 다시 열었을 때 기억한 자리(dm:resume)가 이 곡 것이면 그 초
@@ -3047,7 +3049,12 @@
     if (!("mediaSession" in navigator)) return;
     const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
     set("play", () => togglePlay("play"));
-    set("pause", () => { state.wantPlay = false; state.interrupted = null; el.audio.pause(); });   // 사람이 직접 멈춤
+    set("pause", () => { state.wantPlay = false;
+      state.interrupted = null;
+      el.audio.pause();
+      hideResume();
+      saveResume();
+    });
     set("previoustrack", prev);
     set("nexttrack", next);
     set("seekto", (d) => { if (d.seekTime != null) el.audio.currentTime = d.seekTime; syncPosition(); });
@@ -3072,16 +3079,14 @@
     resumeSavedAt = Date.now();
     store.set("resume", { folderId: state.folder.id, id: cur.id, at: Math.floor(el.audio.currentTime || 0), playing: state.wantPlay });
   }
-  // 시스템이 멈춘 pause(낚비 안내·전화 등): 사람이 멈춘 게 아님을 적어 둠 — 안내 뒤 이어 칠 때는 이 곡·이 자리만
-  //  사람이 ⏸·잠금화면으로 멈추면 wantPlay 가 먼저 꺼져 여기서 안 적힘.
-  //  곡 끝의 pause(ended 직전)와 곡을 갈아 끼울 때의 pause(새 자원은 아직 데이터가 없음)는 시스템 중단이 아니라 걸러 냄
+  // 브라우저의 pause는 내비 안내 여부를 알려 주지 않는다. 앱의 일시정지와 곡 종료를 제외하고 위치를 기록한다.
   function markInterrupted() {
     const cur = currentTrack();
     if (!state.wantPlay || !cur || state.audioFor !== cur.id || !el.audio.src) return;
-    const at = el.audio.currentTime || 0, d = el.audio.duration || 0;
-    if (at < 1 || el.audio.readyState < 2 || el.audio.ended || (d > 0 && at >= d - 0.5)) return;
+    if (!el.audio.paused || el.audio.readyState < 2 || el.audio.ended) return;
+    const at = el.audio.currentTime || 0;
     state.interrupted = { id: cur.id, at };
-    console.info("[Drive Music] 시스템이 재생을 멈춤(낚비 안내 등)", cur.id, Math.round(at), document.visibilityState);
+    console.info("[Drive Music] 브라우저 재생 중단", cur.id, at, document.visibilityState);
     checkResume();   // 화면을 보고 있으면(나눠 보기 등) 바로 "이어 듣기" 단추
   }
   // 듣고 싶어 하는데 멈춰 있으면(또는 열쇠가 끊겼으면) 하단 플레이어에 "이어 듣기" 단추 하나
@@ -3108,6 +3113,10 @@
     togglePlay("play", at);   // 열쇠가 없으면 이 안에서 await 없이 구글에 요청 → playCurrent(at)
   }
   document.addEventListener("visibilitychange", () => {
+    const cur = currentTrack();
+    if (cur && state.audioFor === cur.id) {
+      console.info("[Drive Music] 화면 표시 변경", document.visibilityState, cur.id, el.audio.currentTime, el.audio.paused);
+    }
     if (document.visibilityState === "hidden") { saveResume(); return; }
     checkResume();
     if (!K12) scheduleTokenRefresh();   // 뒤에 있던 동안 못 받은 열쇠를 앞에서 다시
@@ -3124,8 +3133,24 @@
 
   // ── 오디오 이벤트 ──────────────────────────────────────────
   el.audio.addEventListener("play", () => { el.icPlay.classList.add("hidden"); el.icPause.classList.remove("hidden"); setPlaybackState("playing"); });
-  el.audio.addEventListener("pause", () => { el.icPlay.classList.remove("hidden"); el.icPause.classList.add("hidden"); setPlaybackState("paused"); markInterrupted(); saveResume(); });
-  el.audio.addEventListener("playing", () => { if (state.interrupted) { console.info("[Drive Music] 시스템이 멈췄던 재생이 다시 시작됨(안내 끝)", currentTrack() && currentTrack().id); state.interrupted = null; } state.wantPlay = true; state.tokenLost = false; hideResume(); syncPosition(); });
+  el.audio.addEventListener("pause", () => {
+    el.icPlay.classList.remove("hidden"); el.icPause.classList.add("hidden"); setPlaybackState("paused");
+    if (state.wantPlay) markInterrupted(); else hideResume();
+    saveResume();
+  });
+  el.audio.addEventListener("playing", () => {
+    if (!state.wantPlay) { el.audio.pause(); return; }   // 뒤늦은 시스템 재개보다 사용자의 일시정지가 우선
+    if (el.audio.paused) return;   // 늦게 도착한 이벤트
+    const cur = currentTrack();
+    if (cur && state.interrupted && state.interrupted.id === cur.id && state.audioFor === cur.id) {
+      console.info("[Drive Music] 브라우저 재생 재개", cur.id, el.audio.currentTime, document.visibilityState);
+    }
+    state.interrupted = null;
+    state.wantPlay = true;
+    state.tokenLost = false;
+    hideResume();
+    syncPosition();
+  });
   el.audio.addEventListener("loadedmetadata", () => {
     state.metaOk = el.audio.src;
     if (isStreamUrl(el.audio.src)) state.streamWorked = true;   // 바로 듣기가 이 접속에선 됨
@@ -3137,6 +3162,8 @@
   el.audio.addEventListener("loadstart", flushDlPending);   // 다른 곡이 걸리면 듣던 중 지운 받은 곡을 저장소에서 마저 지움
   // 곡이 끝남: 준비해 둔 다음 곡이면 기다림 없이 곧바로(playReady), 아니면 예전처럼(next → playCurrent)
   el.audio.addEventListener("ended", () => {
+    const cur = currentTrack();
+    if (!state.wantPlay || !el.audio.ended || !cur || state.audioFor !== cur.id) return;
     if (state.repeat === "one") return;   // 한 곡 반복은 el.audio.loop 가 알아서
     if (playReady()) return;
     next();
@@ -3156,7 +3183,7 @@
   const FAIL_RUN_MAX = 3;
   el.audio.addEventListener("error", () => {
     const t = currentTrack();
-    if (!t || state.loadingId !== t.id) return;   // 멈춘 상태(stopPlayback)거나 그새 다른 곡을 받는 중
+    if (!state.wantPlay || !t || state.loadingId !== t.id) return;
     const src = el.audio.getAttribute("src") || "";
     const code = el.audio.error ? el.audio.error.code : 0;   // 2 받기 문제, 3 풀기 실패, 4 형식·주소 문제
     const stream = isStreamUrl(src);
@@ -3191,7 +3218,7 @@
       return;
     }
     el.npSub.textContent = "이 파일은 브라우저가 재생하지 못해요 (형식 문제). 다음 곡으로 넘어갑니다.";
-    setTimeout(() => { if (currentTrack() === t) next(); }, 1500);
+    setTimeout(() => { if (state.wantPlay && currentTrack() === t) next(); }, 1500);
   });
 
   el.seek.addEventListener("input", () => {
