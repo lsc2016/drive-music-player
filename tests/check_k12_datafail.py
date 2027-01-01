@@ -39,8 +39,9 @@ const assert = require("assert");
 const K12 = true;
 const state = {tagDb: new Map(), playlists: []};
 const store = { get: (k, v) => v, set: () => {} };
-const node = () => ({textContent: "", innerHTML: "", classList: {toggle() {}, add() {}, remove() {}}});
+const node = () => ({textContent: "", innerHTML: "", classList: {toggle() {}, add() {}, remove() {}, contains() { return true; }}});
 const el = {plSync:node(), dataText:node(), dataNote:node(), sTracks:node(), sLogin:node(), hdrSub:node(), tracksTitle:node(), offlineText:node(), btnOfflineLogin:node(), btnLogin:node(), btnLoginDl:node()};
+let k12Lost = false; const refreshLibrary = x => { state.library = x; }, flushPlaylists = () => {}, flushLibrary = () => {};
 let tagDbLoading = null, dataFailures = {}, statuses = {}, shown = false, disconnected = false;
 const parsePlaylists = x => x ? [x] : [], parseLibrary = x => new Map(x ? [["id", x]] : []);
 const plShown = () => false, renderPlaylistList = () => {}, renderPlaylistDetail = () => {}, updateFavUI = () => {}, autoDlSync = () => {};
@@ -53,7 +54,7 @@ global.fetch = async url => { const status = statuses[url] || 200; return {ok: s
   for (const status of [404, 500]) {
     for (const paths of [["playlists"], ["library"], ["playlists", "library"]]) {
       statuses = {}; for (const path of paths) statuses["./api/data/" + path] = status;
-      shown = false; disconnected = false; tagDbLoading = null;
+      shown = false; disconnected = false; tagDbLoading = null; state.folder = null;
       await openK12();
       assert(shown && !disconnected && state.library.length === 1);
       assert.equal(dataFailures.playlists, paths.includes("playlists"));
@@ -66,6 +67,15 @@ global.fetch = async url => { const status = statuses[url] || 200; return {ok: s
   }
   statuses = {}; tagDbLoading = null; await openK12();
   assert(shown && !dataFailures.playlists && !dataFailures.library && state.playlists.length === 0 && state.tagDb.size === 0);
+  // 쓰던 중에 k12 가 안 닿으면: 첫 화면으로 쫓아내지 않고 목록을 그대로 둔 채 알림만, 다시 닿으면 그 자리에서 회복
+  statuses = {"./api/tracks": 500}; shown = false; disconnected = false; await openK12();
+  assert(k12Lost && !disconnected && state.library.length === 1 && el.offlineText.textContent.includes("저절로 다시 연결"));
+  statuses = {}; await openK12(); assert(!k12Lost && !shown && state.library.length === 1);
+  // 아직 못 올린 고침은 다시 이을 때 k12 것으로 덮지 않음
+  state.playlists = [{name: "방금 고침"}]; state.plVer = "1"; state.plDirty = true; await openK12(); assert.equal(state.playlists[0].name, "방금 고침");
+  state.plDirty = false;
+  // 처음 열 때 안 닿으면 안내
+  statuses = {"./api/tracks": 500}; state.folder = null; state.library = []; await openK12(); assert(disconnected && k12Lost);
   console.log("404 · 500 · 빈 200 · 재시도 통과");
 })().catch(e => { console.error(e); process.exit(1); });
 '''

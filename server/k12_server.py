@@ -12,6 +12,13 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {"mp3": "audio/mpeg", "m4a": "audio/mp4", "flac": "audio/flac", "wav": "audio/wav", "ogg": "audio/ogg", "aac": "audio/aac", "opus": "audio/ogg", "wma": "audio/x-ms-wma", "aiff": "audio/aiff"}
 
+def audio_type(path):
+    """확장자가 .mp3 여도 속이 MP4(AAC)인 파일이 있다 — 파일 머리를 보고 맞는 형식을 알린다 (아이폰은 형식 이름을 믿는다)."""
+    mime = TYPES[path.suffix.lower()[1:]]
+    if mime != "audio/mpeg": return mime
+    with path.open("rb") as f: head = f.read(8)
+    return "audio/mp4" if head[4:8] == b"ftyp" else mime
+
 def music_root(paths_file=None):
     value = os.environ.get("MUSIC_ROOT")
     if not value:
@@ -101,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                 if any(part.startswith(".") for part in rel.parts) or p.suffix.lower().lstrip(".") not in TYPES: continue
                 try:
                     if not p.is_file() or not p.resolve().is_relative_to(self.root): continue
-                    tracks.append(dict(id=rel.as_posix(), name=p.name, size=p.stat().st_size, mimeType=TYPES[p.suffix.lower()[1:]], folderName=rel.parent.name if len(rel.parts) > 1 else ""))
+                    tracks.append(dict(id=rel.as_posix(), name=p.name, size=p.stat().st_size, mimeType=audio_type(p), folderName=rel.parent.name if len(rel.parts) > 1 else ""))
                 except OSError: continue
             return self.reply(200, json.dumps({"tracks": tracks}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
         if path.startswith("/api/file/"):
@@ -109,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
             parts = ident.split("/")
             p = (self.root / ident).resolve()
             if not ident or ident.startswith("/") or any(x in ("", ".", "..") or x.startswith(".") for x in parts) or not p.is_relative_to(self.root) or p.suffix.lower().lstrip(".") not in TYPES or not p.is_file(): return self.reply(404)
+            try: mime = audio_type(p)
+            except OSError: return self.reply(404)
             size = p.stat().st_size
             start, end, status = 0, size - 1, 200
             header = self.headers.get("Range", "")
@@ -124,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
                 if start >= size or end < start: return self.reply(416, extra={"Content-Range": f"bytes */{size}"})
                 status = 206
             self.send_response(status)
-            self.send_header("Content-Type", TYPES[p.suffix.lower()[1:]])
+            self.send_header("Content-Type", mime)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(max(0, end-start+1)))
