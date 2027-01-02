@@ -12,7 +12,8 @@
 - `app.js` — 모든 동작. 즉시실행함수 하나 안에 섹션별로 나뉘어 있음: 로그인(토큰) → 드라이브 API → 폴더 화면 → 재생목록 화면 → 재생 순서 → 파일 받기 → 재생 제어 → Media Session → 이벤트 → 시작.
 - `config.js` — 사용자가 손대는 설정 (`CLIENT_ID`, `DEFAULT_FOLDER_NAME` 기본 "Music", `INCLUDE_SUBFOLDERS`). 코드에서는 `window.APP_CONFIG`로 읽음.
 - `icons/`(icon-32·180·192·512.png, 초록 정사각형 + 흰 음표) + `manifest.json` — "홈 화면에 추가"용 앱 아이콘·이름. `index.html` `<head>`에서 연결, 경로는 GitHub Pages 하위 경로 때문에 전부 상대경로. 아이콘을 바꾸면 PNG 네 개를 같이 다시 만들기(`sips`로 SVG→PNG).
-- `sw.js` — **파일 3개 구조의 예외 하나**(2026-11-12): 인터넷 없이 앱을 열게 앱 껍데기(index.html·app.js·config.js·manifest.json·icons·jsmediatags CDN)를 담는 service worker. 이 앱 파일은 "인터넷 먼저, 안 되면 담아 둔 것", CDN은 담아 둔 것 먼저. googleapis.com·accounts.google.com(열쇠가 든 주소)·Range(오디오)·blob: 은 절대 안 가로채고 안 담음. 등록은 app.js init에서 상대경로 `./sw.js`. 껍데기 목록을 바꾸면 `CACHE` 이름(dm-shell-v1)을 올릴 것.
+- `sw.js` — **파일 3개 구조의 예외 하나**(2026-11-12): 인터넷 없이 앱을 열게 앱 껍데기(index.html·app.js·config.js·manifest.json·icons·jsmediatags CDN)를 담는 service worker. 이 앱 파일은 "인터넷 먼저, 안 되거나 3초(`WAIT_MS`) 매달리면 담아 둔 것"(빈 화면 방지, 시험 `tests/check_sw_wait.py`), CDN은 담아 둔 것 먼저. googleapis.com·accounts.google.com(열쇠가 든 주소)·Range(오디오)·blob: 은 절대 안 가로채고 안 담음. 등록은 app.js init에서 상대경로 `./sw.js`. 껍데기 목록을 바꾸면 `CACHE` 이름(지금 dm-shell-v3)을 올릴 것.
+- k12 판 연결은 늘 `connectK12()`로 부름(`openK12()`를 바로 부르지 않음): 겹침 막기 + 못 닿으면 10초마다·앞으로 돌아올 때 저절로 다시. 쓰던 중에 끊기면 화면·듣던 곡을 그대로 두고 알림 줄만.
 - `serve.sh` — 로컬 실행 (`python3 -m http.server 8000`). `README.md` — 사용자용 설치·사용 안내(구글 클라이언트 ID 발급 순서 포함).
 
 ## 동작 방식 (바꿀 때 알아둘 것)

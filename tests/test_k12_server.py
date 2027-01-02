@@ -49,6 +49,14 @@ class ServerTest(unittest.TestCase):
     def request(self, path, headers=None, method="GET", body=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
         conn.request(method, path, body=body, headers=headers or {}); res = conn.getresponse(); body = res.read(); result = (res.status, dict(res.getheaders()), body); conn.close(); return result
+    def test_mp4_named_mp3(self):
+        path = self.root / "mislabeled.mp3"; path.write_bytes(b"\0\0\0\x20ftypisom" + b"x" * 20)
+        try:
+            self.assertEqual(self.request("/api/file/mislabeled.mp3", {"Range": "bytes=0-3"})[1]["Content-Type"], "audio/mp4")
+            self.assertEqual(self.request("/api/file/album/%ED%95%9C%20%EA%B3%A1.mp3")[1]["Content-Type"], "audio/mpeg")
+            types = {t["name"]: t["mimeType"] for t in json.loads(self.request("/api/tracks")[2])["tracks"]}
+            self.assertEqual((types["mislabeled.mp3"], types["한 곡.mp3"]), ("audio/mp4", "audio/mpeg"))
+        finally: path.unlink()
     def test_data_http(self):
         path = "/api/data/library"
         status, h, body = self.request(path); self.assertEqual((status, h["ETag"], body), (200, "none", b""))

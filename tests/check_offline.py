@@ -314,7 +314,7 @@ checks = [
      all(f'"./{f}"' in sw for f in ("index.html", "app.js", "config.js", "manifest.json", "icons/icon-192.png"))
      and "jsmediatags/3.9.5/jsmediatags.min.js" in sw and '"/' not in re.sub(r"https?://[^\"]*", "", sw)),
     ("F. sw.js: 이 앱 파일은 인터넷 먼저(fetch → 담기), 안 되면 담아 둔 것(caches.match)",
-     re.search(r"event\.respondWith\(fetch\(req\)\.then\(", sw_fetch) is not None and "caches.match(req" in sw_fetch),
+     re.search(r"const net = fetch\(req\)\.then\(", sw_fetch) is not None and "Promise.race([net, late])" in sw_fetch and "caches.match(req" in sw_fetch),
     ("F. 등록은 시작(init)에서 상대경로 ./sw.js", 'navigator.serviceWorker.register("./sw.js")' in init),
     ("F. 시작: 인터넷이 없거나 구글 스크립트를 못 받았으면 받은 곡이 있을 때 오프라인 목록, 없으면 로그인 화면에 안내",
      "navigator.onLine === false" in init and "window.dmGsiFailed" in init and 'startOffline("net")' in init

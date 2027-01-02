@@ -15,7 +15,7 @@ checks = [
     ('./api/data/playlists' in body('loadPlaylists') and './api/data/library' in body('loadTagDb') and 'If-Match' in body('uploadMd') and '409' in body('uploadMd')),
     ('state.offline' in body('offlineBlock') and s.count('offlineBlock()') > 10),
     ('startOffline("k12")' in body('openK12') and '받아 둔 곡이 없어서' in body('openK12')),
-    (sw.index("url.pathname.includes('/api/')") < sw.index('event.respondWith') and 'dm-shell-v2' in sw),
+    (sw.index("url.pathname.includes('/api/')") < sw.index('event.respondWith') and 'dm-shell-v3' in sw),
     ('show(el.sTracks)' in body('openK12') and 'syncHash(screen)' in s and 'el.btnHome.onclick = goHome' in s),
 ]
 for i, ok in enumerate(checks, 1): print(f"{i}: {'통과' if ok else '실패'}")

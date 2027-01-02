@@ -1185,7 +1185,7 @@
   function openSettingsMenu() {
     if (K12) {
       const body = document.createElement("div");
-      body.appendChild(menuRow("곡 목록 새로고침", "k12에서 목록 다시 읽기", () => { closeMSheet(); openK12(); }));
+      body.appendChild(menuRow("곡 목록 새로고침", "k12에서 목록 다시 읽기", () => { closeMSheet(); connectK12(); }));
       body.appendChild(menuRow("받은 곡", dlMenuSub(), () => { closeMSheet(); openDlScreen(); }));
       body.appendChild(menuRow("저절로 받기", store.get("autodlnet", "wifi") === "any" ? "셀룰러에서도" : "와이파이에서만", () => { store.set("autodlnet", store.get("autodlnet", "wifi") === "any" ? "wifi" : "any"); autoOverride = false; closeMSheet(); openSettingsMenu(); autoDlSync(); pumpDl(); }));
       openMSheet({ title: "설정", body }); return;
@@ -2651,7 +2651,7 @@
   }
   // 인터넷이 돌아옴: 쓰다 끊긴 거면 원래 목록으로. 오프라인으로 시작했으면 구글 창을 저절로 띄우지 않고 [로그인] 단추만
   function goOnline() {
-    if (K12) { openK12(); return; }
+    if (K12) { connectK12(); return; }
     if (!state.offline) { pumpDl(); return; }
     if (state.onlineLib) {
       const lib = state.onlineLib;
@@ -2667,7 +2667,7 @@
     setOfflineNote("back");
   }
   function loginFromOffline() {
-    if (K12) { openK12(); return; }
+    if (K12) { connectK12(true); return; }
     if (!navigator.onLine) { toast("아직 인터넷이 없어요"); return; }
     if (!window.google || !google.accounts) { location.reload(); return; }   // 구글 스크립트를 못 받은 채 연 앱 → 새로 열기
     state.offline = false; setOfflineNote("");
@@ -3123,8 +3123,10 @@
     renewNext();              // 새 열쇠로 다음 곡 주소도
     autoDlSync();
     pumpDl();                 // 뒤에서 쉬던 받기를 이어서
+    if (K12 && k12Lost) connectK12();   // 끊긴 채 돌아왔으면 저절로 다시 연결
   });
   window.addEventListener("offline", goOffline);
+  if (K12) window.addEventListener("offline", () => { k12Lost = true; retryK12Later(); });
   window.addEventListener("online", goOnline);
   window.addEventListener("online", autoDlSync);
   if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", () => { autoOverride = false; autoDlSync(); pumpDl(); });
@@ -3402,7 +3404,32 @@
     } finally { el.btnDataRetry.disabled = false; el.btnDataRetry.textContent = "다시"; }
   };
 
+  // k12 연결: 겹쳐 부르지 않고, 못 닿으면 화면을 보고 있는 동안 K12_RETRY_MS 마다 저절로 다시.
+  //  뒤에 가 있을 땐 쉬고, 앞으로 돌아오면(visibilitychange) 바로 다시 함
+  const K12_RETRY_MS = 10000;
+  let k12Lost = false, k12Opening = null, k12Timer = 0;
+  function retryK12Later() {
+    clearTimeout(k12Timer);
+    k12Timer = setTimeout(() => { if (k12Lost && document.visibilityState === "visible") connectK12(); }, K12_RETRY_MS);
+  }
+  // say: 처음 열 때·단추를 눌렀을 때만 "연결하는 중" 을 보여 줌 (저절로 다시 할 땐 화면이 깜빡이지 않게 조용히)
+  function connectK12(say = false) {
+    const buttons = [el.btnLoginDl, el.btnOfflineLogin];
+    if (say) {
+      for (const b of buttons) { b.disabled = true; b.textContent = "연결하는 중…"; }
+      if (el.sLogin.classList.contains("show")) notice("k12 에 연결하는 중이에요", true);
+    }
+    if (k12Opening) return k12Opening;
+    clearTimeout(k12Timer);
+    k12Opening = openK12().catch((e) => { k12Lost = true; console.warn("k12 를 여는 중 오류", e); }).finally(() => {
+      k12Opening = null;
+      for (const b of buttons) { b.disabled = false; b.textContent = "다시 연결"; }
+      if (k12Lost) retryK12Later();
+    });
+    return k12Opening;
+  }
   async function openK12() {
+    const inUse = () => !!(state.folder && state.folder.id === "k12" && (state.library.length || state.onlineLib));
     dataFailures = { playlists: false, library: false }; paintDataNote();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -3414,16 +3441,30 @@
       if (!data || !Array.isArray(data.tracks)) throw new Error("곡 목록 오류");
     } catch (e) {
       await loadDl();
-      if (dlDoneList().length) { startOffline("k12"); el.offlineText.textContent = "k12 에 닿지 않아요 — 받은 곡만 보여요"; el.btnOfflineLogin.classList.remove("hidden"); }
-      else { show(el.sLogin); notice("k12 에 닿지 않아요. 받아 둔 곡이 없어서 틀 게 없어요"); el.btnLogin.classList.add("hidden"); el.btnLoginDl.textContent = "다시 연결"; el.btnLoginDl.classList.remove("hidden"); }
+      k12Lost = true;
+      // 쓰던 중이면 화면·듣던 곡을 그대로 두고 알림 줄만 (첫 화면으로 쫓아내지 않음)
+      if (inUse()) { setOfflineNote("net"); el.offlineText.textContent = "k12 에 닿지 않아요 — 이어지면 저절로 다시 연결해요"; el.btnOfflineLogin.classList.remove("hidden"); }
+      else if (state.offline) { /* 이미 받은 곡 목록을 보는 중 — 저절로 다시 해 보다 또 못 닿은 것이라 그대로 */ }
+      else if (dlDoneList().length) { startOffline("k12"); el.offlineText.textContent = "k12 에 닿지 않아요 — 받은 곡만 보여요"; el.btnOfflineLogin.classList.remove("hidden"); }
+      else { show(el.sLogin); notice("k12 에 닿지 않아요. 받아 둔 곡이 없어서 틀 게 없어요. 이 기기의 Tailscale 이 켜져 있는지 봐 주세요 — 이어지면 저절로 열려요"); el.btnLogin.classList.add("hidden"); el.btnLoginDl.textContent = "다시 연결"; el.btnLoginDl.classList.remove("hidden"); }
       return;
     } finally { clearTimeout(timer); }
+    k12Lost = false;
+    const using = inUse(), stay = using || state.offline;   // 쓰던 중·받은 곡 목록을 보던 중이면 지금 화면에 머묾
     state.offline = false; state.onlineLib = null; state.folder = { id: "k12", name: "k12" };
-    state.library = data.tracks.map((t) => ({ ...t, title: stripExt(t.name) }));
+    const tracks = data.tracks.map((t) => ({ ...t, title: stripExt(t.name) }));
+    state.library = tracks;
     setOfflineNote(""); notice(""); tagDbLoading = null;
-    await readK12Parts(true, true);
-    show(el.sTracks); el.hdrSub.textContent = "k12"; el.tracksTitle.textContent = "k12";
-    showTab("lib"); setLibrary(data.tracks.map((t) => ({ ...t, title: stripExt(t.name) })));
+    // 아직 못 올린 고침이 있으면 k12 것으로 덮지 않고, 먼저 올림 (k12 판을 한 번도 못 읽었으면 올릴 수 없으니 읽음)
+    await readK12Parts(!state.plDirty || !state.plVer, !state.libDirty || !state.libVer);
+    if (!stay) { show(el.sTracks); showTab("lib"); }
+    if (el.sTracks.classList.contains("show")) el.hdrSub.textContent = "k12";
+    el.tracksTitle.textContent = "k12";
+    if (using) refreshLibrary(tracks); else setLibrary(tracks);
+    if (state.openPl) renderPlaylistDetail();
+    if (plShown()) renderPlaylistList();
+    if (state.plDirty) flushPlaylists();
+    if (state.libDirty) flushLibrary();
     autoDlSync(); scanTags(); pumpDl();
   }
 
@@ -3446,8 +3487,8 @@
       el.loginTitle.textContent = "k12 음악";
       el.loginDesc.textContent = "k12 에 둔 음악을 받아 두고 들어요. 받은 곡은 인터넷 없이도 들려요.";
       el.btnLogin.classList.add("hidden"); el.btnOfflineLogin.textContent = "다시 연결";
-      el.btnLoginDl.textContent = "다시 연결"; el.btnLoginDl.classList.remove("hidden"); el.btnLoginDl.onclick = openK12;
-      loadDl().then(openK12); return;
+      el.btnLoginDl.textContent = "다시 연결"; el.btnLoginDl.classList.remove("hidden"); el.btnLoginDl.onclick = () => connectK12(true);
+      loadDl().then(() => connectK12(true)); return;
     }
     try { state.token = JSON.parse(sessionStorage.getItem("dm:token") || "null"); } catch {}
     // 인터넷이 없거나 구글 로그인 스크립트를 못 받았으면 로그인 대신 오프라인 목록(받은 곡이 있을 때) — 아래 loadDl 뒤에
